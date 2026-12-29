@@ -1,10 +1,14 @@
+import logging
+import os
 import threading
 from datetime import datetime
 from time import sleep
 
 import requests
 import telebot
+from dotenv import load_dotenv
 
+logging.basicConfig(level=logging.INFO, format="%(asctime)s, %(levelname)s, %(message)s")
 
 def clothes(temp):
     if temp < -10:
@@ -107,8 +111,8 @@ def get_weather(city, lat, lon):
         realrain = f"очень сильный {kind}"
 
     return f"Сейчас в населённом пункте {city} {temp}°C, ветер: {wind} м/с ({realwind}), осадки: {realrain} ({rain} мм). {clothes(temp)}"
-with open("token.txt") as f:
-    token = f.read().strip()
+load_dotenv()
+token = os.getenv("BOT_TOKEN")
 
 bot = telebot.TeleBot(token)
 cities = {}
@@ -126,7 +130,7 @@ def save_city(chat_id, name, lat, lon):
     saved.setdefault(chat_id, [])
     if city not in saved[chat_id]:
         saved[chat_id].append(city)
-    print(saved)
+    logging.info("Населённый пункт сохранён")
     adding.discard(chat_id)
 
 def remember(message):
@@ -158,8 +162,8 @@ def send_alerts():
                     city_name, lat, lon = cities[chat_id]
                     text = "<b>⏰ Ежедневный прогноз ⏰</b>\n\n" + get_weather(city_name, lat, lon)
                     bot.send_message(chat_id, text, parse_mode="HTML")
-                except Exception as error:  # noqa: BLE001
-                    print(error)
+                except Exception:
+                    logging.exception("Ошибка отправки ежедневного прогноза (функция - send_alerts())")
         sleep(61 - datetime.now().second)
 
 
@@ -168,7 +172,7 @@ def start(message):
     waiting.pop(message.chat.id, None)
     remember(message)
     adding.add(message.chat.id)
-    remember(bot.send_message(message.chat.id, "Привет! Я бот, который может рассказать тебе о погоде в твоём населённом пункте и дать советы как одеться. Для начала напиши свой город, село или деревню:"))
+    remember(bot.send_message(message.chat.id, "Привет! Я бот, который может рассказать тебе о погоде в твоём населённом пункте и дать советы как одеться. Для начала напиши свой населённый пункт:"))
 
 
 @bot.message_handler(func=lambda message: message.text == "Добавить новый город ➕")
@@ -184,7 +188,7 @@ def add_city(message):
 @bot.message_handler(func=lambda message: message.text == "Погода сейчас ⛅")
 def weather(message):
     if message.chat.id not in cities: 
-        remember(bot.send_message(message.chat.id, "Сначала напиши, где ты живешь (город, село или деревню):"))
+        remember(bot.send_message(message.chat.id, "Сначала напиши свой населённый пункт:"))
         return
     city_name, lat, lon = cities[message.chat.id]
     bot.send_message(message.chat.id, get_weather(city_name, lat, lon))
@@ -195,7 +199,7 @@ def show_cities(message):
     remember(message)
     chat_id = message.chat.id
     if chat_id not in saved:
-        remember(bot.send_message(chat_id, "Сначала напиши, где ты живешь (город, село или деревню):"))
+        remember(bot.send_message(chat_id, "Сначала напиши свой населённый пункт:"))
         return
     markup = telebot.types.InlineKeyboardMarkup()
     for i, city in enumerate(saved[chat_id]):
@@ -247,7 +251,19 @@ def remember_city(message):
             del waiting[message.chat.id]
             markup = telebot.types.InlineKeyboardMarkup()
             for i, place in enumerate(found):
-                button = telebot.types.InlineKeyboardButton(place["display_name"].split(", ")[2], callback_data=str(i))
+                parts = place["display_name"].split(", ")
+                district = parts[1]
+                for part in parts:
+                    if "район" in part or "муниципальный" in part:
+                        district = part
+                        break
+                    if "кожуун" in part or "улус" in part:
+                        district = part
+                        break
+                    if "городской округ" in part:
+                        district = part
+                        break
+                button = telebot.types.InlineKeyboardButton(district, callback_data=str(i))
                 markup.add(button)
             markup.add(cancel_button())
             remember(bot.send_message(message.chat.id, "Выбери район:", reply_markup=markup))
@@ -311,6 +327,6 @@ def choose_district(call):
 
 
 threading.Thread(target=send_alerts, daemon=True).start()
-print("Бот запущен.")
+logging.info("Бот запущен.")
 bot.infinity_polling()
-print("Бот выключен, надеюсь это к лучшему!")
+logging.info("Бот выключен.")
