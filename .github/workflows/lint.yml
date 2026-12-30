@@ -1,0 +1,12 @@
+name: Проверка GitHub
+on: [git]
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/chekout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip ruff
+      - run: ruff check --select E4,E7,E9,F .
