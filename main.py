@@ -1,8 +1,10 @@
+import json
 import logging
 import os
 import threading
 from datetime import datetime
 from time import sleep
+from zoneinfo import ZoneInfo
 
 import requests
 import telebot
@@ -123,6 +125,29 @@ to_delete = {}
 saved = {}
 alerts = {}
 setting_time = set()
+timezones = {}
+
+def save_data():
+    data = {"cities": cities, "saved": saved, "alerts": alerts}
+    with open("data.json", "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+
+
+def load_data():
+    if not os.path.exists("data.json"):
+        return
+    with open("data.json", encoding="utf-8") as f:
+        data = json.load(f)
+    for chat_id, city in data["cities"].items():
+        cities[int(chat_id)] = tuple(city)
+    for chat_id, places in data["saved"].items():
+        saved[int(chat_id)] = [tuple(place) for place in places]
+    for chat_id, alert_time in data["alerts"].items():
+        alerts[int(chat_id)] = alert_time
+
+
+load_data()
+
 
 def save_city(chat_id, name, lat, lon):
     city = (name, lat, lon)
@@ -132,6 +157,7 @@ def save_city(chat_id, name, lat, lon):
         saved[chat_id].append(city)
     logging.info("Населённый пункт сохранён")
     adding.discard(chat_id)
+    save_data()
 
 def remember(message):
     to_delete.setdefault(message.chat.id, []).append(message.message_id)
@@ -153,17 +179,26 @@ def cancel_button():
     return telebot.types.InlineKeyboardButton("❌ Отмена", callback_data="cancel")
 
 
+def get_timezone(lat, lon):
+    if (lat, lon) not in timezones:
+        url = "https://api.open-meteo.com/v1/forecast"
+        params = {"latitude": lat, "longitude": lon, "timezone": "auto"}
+        response = requests.get(url, params=params, timeout=10)
+        timezones[(lat, lon)] = response.json()["timezone"]
+    return timezones[(lat, lon)]
+
+
 def send_alerts():
     while True:
-        now = datetime.now().strftime("%H:%M")
         for chat_id, alert_time in list(alerts.items()):
-            if alert_time == now:
-                try:
-                    city_name, lat, lon = cities[chat_id]
+            try:
+                city_name, lat, lon = cities[chat_id]
+                now = datetime.now(ZoneInfo(get_timezone(lat, lon))).strftime("%H:%M")
+                if alert_time == now:
                     text = "<b>⏰ Ежедневный прогноз ⏰</b>\n\n" + get_weather(city_name, lat, lon)
                     bot.send_message(chat_id, text, parse_mode="HTML")
-                except Exception:
-                    logging.exception("Ошибка отправки ежедневного прогноза (функция - send_alerts())")
+            except Exception:
+                logging.exception("Ошибка отправки ежедневного прогноза (функция - send_alerts())")
         sleep(61 - datetime.now().second)
 
 
@@ -228,6 +263,7 @@ def set_time(message):
         remember(bot.send_message(chat_id, "Не понял. Напиши так: 7:00"))
         return
     alerts[chat_id] = time.strftime("%H:%M")
+    save_data()
     setting_time.discard(chat_id)
     clean(chat_id)
     bot.send_message(chat_id, f"Буду присылать прогноз погоды в {alerts[chat_id]}", reply_markup=main_menu())
